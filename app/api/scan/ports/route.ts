@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireUser } from "@/lib/supabase/require-user";
 import net from "node:net";
 import dns from "node:dns/promises";
 
@@ -55,6 +56,8 @@ function probe(host: string, port: number): Promise<boolean> {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireUser();
+  if (auth.response) return auth.response;
   try {
     const body = await req.json();
     const raw = typeof body?.host === "string" ? body.host.trim() : "";
