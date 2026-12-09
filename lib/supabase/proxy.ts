@@ -20,7 +20,7 @@ export async function updateSession(request: NextRequest) {
   });
   const { data } = await supabase.auth.getClaims();
   const path = request.nextUrl.pathname;
-  const isPublic = path === "/login" || path.startsWith("/auth/") || path.startsWith("/api/health");
+  const isPublic = path === "/login" || path === "/signup" || path.startsWith("/auth/") || path.startsWith("/api/health");
   if (!data?.claims && !isPublic) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
