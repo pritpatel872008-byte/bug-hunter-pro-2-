@@ -111,8 +111,8 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({
       scanId: run.id, host, resolvedAddress: address, checkedAt,
-      method: "TCP connect", portsChecked: results.length, results: openPorts,
-      note: "Only common TCP ports were checked. Closed and filtered ports are grouped because a timeout cannot distinguish them."
+      method: "TCP connect", portsChecked: results.length, results, openPorts, openCount: openPorts.length, closedOrFilteredCount: results.length - openPorts.length,
+      note: "Bounded common-port TCP connect assessment. Closed and filtered are grouped because a timeout cannot distinguish them."
     }, { headers: { "Cache-Control": "no-store" } });
   } catch {
     return NextResponse.json({ error: "Unable to complete the port assessment. Check the hostname and try again." }, { status: 500 });
