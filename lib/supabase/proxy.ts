@@ -18,20 +18,42 @@ export async function updateSession(request: NextRequest) {
       },
     },
   });
+
   const { data } = await supabase.auth.getClaims();
   const path = request.nextUrl.pathname;
-  const isPublic = path === "/login" || path === "/signup" || path.startsWith("/auth/") || path.startsWith("/api/health");
-  if (!data?.claims && !isPublic) {
-    const loginUrl = request.nextUrl.clone();
-    loginUrl.pathname = "/login";
-    loginUrl.searchParams.set("next", path);
-    return NextResponse.redirect(loginUrl);
+  const isPublic = path === "/login" || path === "/signup" || path === "/pending" || path.startsWith("/auth/") || path.startsWith("/api/health");
+
+  if (!data?.claims) {
+    if (!isPublic) {
+      const loginUrl = request.nextUrl.clone();
+      loginUrl.pathname = "/login";
+      loginUrl.searchParams.set("next", path);
+      return NextResponse.redirect(loginUrl);
+    }
+    return response;
   }
-  if (data?.claims && path === "/login") {
+
+  const userId = String(data.claims.sub || "");
+  const { data: access } = await supabase
+    .from("workspace_access")
+    .select("status")
+    .eq("user_id", userId)
+    .maybeSingle();
+  const approved = access?.status === "approved";
+
+  if (!approved && path !== "/pending" && !path.startsWith("/auth/") && path !== "/api/health") {
+    const pendingUrl = request.nextUrl.clone();
+    pendingUrl.pathname = "/pending";
+    pendingUrl.search = "";
+    return NextResponse.redirect(pendingUrl);
+  }
+
+  if (approved && (path === "/login" || path === "/signup" || path === "/pending")) {
     const homeUrl = request.nextUrl.clone();
     homeUrl.pathname = "/";
     homeUrl.search = "";
     return NextResponse.redirect(homeUrl);
   }
+
   return response;
 }
