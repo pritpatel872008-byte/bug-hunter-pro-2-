@@ -44,6 +44,15 @@ export async function POST(req:NextRequest){
   const {data:run,error:runError}=await auth.supabase!.from("scan_runs").insert({user_id:auth.user!.id,scan_type:typeof body.repoUrl==="string"?"repository":"source_archive",status:"completed",summary,started_at:new Date().toISOString(),completed_at:new Date().toISOString()}).select("id").single();
   if(runError)return NextResponse.json({error:"Scan completed but could not be saved. Check the scan_runs table migration."},{status:500});
   if(findings.length){const rows=findings.map(f=>({user_id:auth.user!.id,scan_id:run.id,title:f.title,description:f.remediation,severity:f.severity,status:"open",evidence:{file:f.file,line:f.line,excerpt:f.evidence},remediation:f.remediation}));const {error}=await auth.supabase!.from("findings").insert(rows);if(error)return NextResponse.json({error:"Findings could not be saved to the database."},{status:500});}
-  return NextResponse.json({scanId:run.id,summary,findings,testScript:tests,patches:findings.map(f=>({finding:f.title,file:f.file,line:f.line,suggestion:f.remediation})),note:"Static pattern review only. No uploaded code was executed; results require manual verification."});
+  const patches=findings.map(f=>({finding:f.title,file:f.file,line:f.line,suggestion:f.remediation,suggestedCode:
+    f.title.includes("credential") ? "const API_KEY = process.env.API_KEY; // Rotate the exposed key and configure it outside source control." :
+    f.title.includes("Dynamic code") ? "const parsedInput = JSON.parse(untrustedInput); // Validate the parsed shape before use." :
+    f.title.includes("SQL") ? 'const result = await db.query("SELECT * FROM records WHERE id = $1", [recordId]);' :
+    f.title.includes("TLS") ? "const agentOptions = { rejectUnauthorized: true }; // Keep certificate verification enabled." :
+    f.title.includes("HTML") ? "element.textContent = untrustedText; // Avoid inserting untrusted HTML." :
+    f.title.includes("hash") ? "const digest = crypto.createHash('sha256').update(input).digest('hex');" :
+    f.title.includes("HTTP") ? "const endpoint = 'https://example.com';" : "// Review this finding and apply the remediation guidance."
+  }));
+  return NextResponse.json({scanId:run.id,summary,findings,testScript:tests,patches,note:"Static pattern review only. No uploaded code was executed; suggested patches are templates and require review before use."});
  }catch{return NextResponse.json({error:"Code scan failed. Check the source input or repository availability."},{status:502});}
 }
