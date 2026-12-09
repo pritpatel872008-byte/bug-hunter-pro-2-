@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireUser } from "@/lib/supabase/require-user";
 import dns from "node:dns/promises";
 import net from "node:net";
 
@@ -15,6 +16,8 @@ function publicIp(ip: string) {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireUser();
+  if (auth.response) return auth.response;
   try {
     const body = await req.json();
     if (body?.authorized !== true) return NextResponse.json({ error: "Authorization confirmation is required." }, { status: 403 });
