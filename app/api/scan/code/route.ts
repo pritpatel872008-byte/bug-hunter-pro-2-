@@ -60,8 +60,28 @@ export async function POST(req:NextRequest){
   }else return NextResponse.json({error:"Provide source code or a public GitHub repository URL."},{status:400});
   if(!files.length)return NextResponse.json({error:"No supported source files were available to scan."},{status:422});
   const findings=files.flatMap(f=>scan(f.name,f.content));
+  let dependencyAuditAvailable=false;
+  const dependencies:{name:string,version:string}[]=[];
+  for(const file of files.filter(f=>f.name.endsWith("package.json"))){
+   try{const manifest=JSON.parse(file.content);for(const group of [manifest.dependencies,manifest.devDependencies,manifest.optionalDependencies]){if(!group||typeof group!=="object")continue;for(const [name,raw] of Object.entries(group)){if(typeof raw==="string"&&/^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$/.test(raw)&&dependencies.length<100)dependencies.push({name,version:raw});}}}catch{}
+  }
+  if(dependencies.length){
+   try{
+    const audit=await fetch("https://api.osv.dev/v1/querybatch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({queries:dependencies.map(d=>({package:{name:d.name,ecosystem:"npm"},version:d.version}))}),signal:AbortSignal.timeout(10000)});
+    if(audit.ok){
+     dependencyAuditAvailable=true;const result=await audit.json();
+     (result.results||[]).forEach((entry:any,index:number)=>{
+      for(const vuln of (entry.vulns||[])){
+       const id=vuln.id||"OSV advisory";const severityText=(vuln.database_specific?.severity||"").toUpperCase();
+       const severity:Finding["severity"]=severityText==="CRITICAL"?"critical":severityText==="HIGH"?"high":severityText==="MEDIUM"?"medium":"low";
+       findings.push({title:"Vulnerable npm dependency: "+dependencies[index].name+" ("+id+")",severity,file:"package.json",line:1,evidence:"Pinned version "+dependencies[index].version+" matched advisory "+id,remediation:"Review advisory "+id+" in OSV and upgrade "+dependencies[index].name+" to a patched compatible release. Confirm the upgrade with your test suite."});
+      }
+     });
+    }
+   }catch{}
+  }
   const tests=[ "/* Generated safe static checks. Review before running locally. */", "import { describe, it, expect } from 'vitest';", "describe('security review follow-up', () => {", "  it('requires secrets to be supplied through environment configuration', () => {", "    expect(process.env.NODE_ENV).toBeDefined();", "  });", "  it('keeps TLS certificate validation enabled', () => {", "    expect(process.env.NODE_TLS_REJECT_UNAUTHORIZED).not.toBe('0');", "  });", "});" ].join("\n");
-  const summary={filesScanned:files.length,findings:findings.length,bySeverity:{critical:findings.filter(x=>x.severity==="critical").length,high:findings.filter(x=>x.severity==="high").length,medium:findings.filter(x=>x.severity==="medium").length,low:findings.filter(x=>x.severity==="low").length}};
+  const summary={filesScanned:files.length,dependencyAuditAvailable,dependenciesAudited:dependencies.length,findings:findings.length,bySeverity:{critical:findings.filter(x=>x.severity==="critical").length,high:findings.filter(x=>x.severity==="high").length,medium:findings.filter(x=>x.severity==="medium").length,low:findings.filter(x=>x.severity==="low").length}};
   const {data:run,error:runError}=await auth.supabase!.from("scan_runs").insert({user_id:auth.user!.id,scan_type:typeof body.repoUrl==="string"?"repository":"source_archive",status:"completed",summary,started_at:new Date().toISOString(),completed_at:new Date().toISOString()}).select("id").single();
   if(runError)return NextResponse.json({error:"Scan completed but could not be saved. Check the scan_runs table migration."},{status:500});
   if(findings.length){const rows=findings.map(f=>({user_id:auth.user!.id,scan_id:run.id,title:f.title,description:f.remediation,severity:f.severity,status:"open",evidence:{file:f.file,line:f.line,excerpt:f.evidence},remediation:f.remediation}));const {error}=await auth.supabase!.from("findings").insert(rows);if(error)return NextResponse.json({error:"Findings could not be saved to the database."},{status:500});}
@@ -74,6 +94,6 @@ export async function POST(req:NextRequest){
     f.title.includes("hash") ? "const digest = crypto.createHash('sha256').update(input).digest('hex');" :
     f.title.includes("HTTP") ? "const endpoint = 'https://example.com';" : "// Review this finding and apply the remediation guidance."
   }));
-  return NextResponse.json({scanId:run.id,summary,findings,testScript:tests,patches,note:"Static pattern review only. No uploaded code was executed; suggested patches are templates and require review before use."});
+  return NextResponse.json({scanId:run.id,summary,findings,testScript:tests,patches,note:"Static pattern review plus OSV advisory lookup for exact pinned npm versions where available. No uploaded code was executed. Findings are evidence-based leads, not proof of exploitability; validate in context."});
  }catch{return NextResponse.json({error:"Code scan failed. Check the source input or repository availability."},{status:502});}
 }
