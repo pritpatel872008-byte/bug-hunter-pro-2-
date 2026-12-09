@@ -1,5 +1,6 @@
 import { NextRequest,NextResponse } from "next/server";
 import { requireUser } from "@/lib/supabase/require-user";
+import { unzipSync, strFromU8 } from "fflate";
 export const runtime="nodejs"; export const dynamic="force-dynamic";
 type Finding={title:string,severity:"critical"|"high"|"medium"|"low",file:string,line:number,evidence:string,remediation:string};
 const rules:{name:string,severity:Finding["severity"],re:RegExp,fix:string}[]=[
@@ -19,9 +20,29 @@ function scan(name:string,source:string):Finding[]{
 export async function POST(req:NextRequest){
  const auth=await requireUser();if(auth.response)return auth.response;
  try{
-  const body=await req.json();if(body?.authorized!==true)return NextResponse.json({error:"Confirm authorization to scan this source."},{status:403});
+  const contentType=req.headers.get("content-type")||"";
+  const isMultipart=contentType.includes("multipart/form-data");
+  const form=isMultipart?await req.formData():null;
+  const body=isMultipart?Object.fromEntries(form!.entries()):await req.json();
+  if(body?.authorized!=="true"&&body?.authorized!==true)return NextResponse.json({error:"Confirm authorization to scan this source."},{status:403});
   let files:{name:string,content:string}[]=[];
-  if(typeof body?.source==="string"){
+  if(isMultipart && form?.get("archive") instanceof File){
+   const archive=form.get("archive") as File;
+   if(archive.size>5*1024*1024)return NextResponse.json({error:"ZIP upload is limited to 5 MB."},{status:413});
+   if(!archive.name.toLowerCase().endsWith(".zip"))return NextResponse.json({error:"Upload a .zip source archive."},{status:400});
+   const bytes=new Uint8Array(await archive.arrayBuffer());
+   let entries:Record<string,Uint8Array>;
+   try{entries=unzipSync(bytes,{filter:file=>!file.name.endsWith("/")&&!file.name.startsWith("/")&&!file.name.split("/").includes("..")});}
+   catch{return NextResponse.json({error:"ZIP archive is invalid or cannot be read."},{status:400});}
+   const allowed=/\.(js|jsx|ts|tsx|py|php|java|go|rb|env\.example|yml|yaml|json)$/i;
+   let total=0;
+   for(const [name,data] of Object.entries(entries)){
+    if(!allowed.test(name)||data.length>100000||files.length>=50)continue;
+    total+=data.length;if(total>1024*1024)break;
+    files.push({name:name.slice(0,180),content:strFromU8(data)});
+   }
+   if(total>1024*1024)return NextResponse.json({error:"Extracted source content is limited to 1 MB."},{status:413});
+  }else if(typeof body?.source==="string"){
    if(body.source.length>500000)return NextResponse.json({error:"Source input is limited to 500 KB."},{status:413});
    files=[{name:typeof body.filename==="string"?body.filename.slice(0,120):"pasted-source",content:body.source}];
   }else if(typeof body?.repoUrl==="string"){
