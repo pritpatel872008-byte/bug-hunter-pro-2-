@@ -70,7 +70,8 @@ export async function POST(req: NextRequest) {
       { onConflict: "user_id,kind,target" }
     ).select("id").single();
     if (assetError) return NextResponse.json({ error: "Website checked, but the asset could not be saved." }, { status: 500 });
-    const missing = checks.filter(item => item.recommendation && !item.present);\n    const allFindings=[...missing.map(item=>({title:item.name+" header missing",description:"The response did not include the recommended "+item.name+" header.",severity:(item.id==="hsts"?"medium":"low") as "medium"|"low",evidence:{url:url.toString(),header:item.id},remediation:"Configure the "+item.name+" response header with a policy appropriate for the application."})),...extraFindings];
+    const missing = checks.filter(item => item.recommendation && !item.present);
+    const allFindings=[...missing.map(item=>({title:item.name+" header missing",description:"The response did not include the recommended "+item.name+" header.",severity:(item.id==="hsts"?"medium":"low") as "medium"|"low",evidence:{url:url.toString(),header:item.id},remediation:"Configure the "+item.name+" response header with a policy appropriate for the application."})),...extraFindings];
     const summary = { url: url.toString(), httpStatus: response.status, https: url.protocol === "https:", checks: checks.length, missingHeaders: missing.length, additionalChecks:extraFindings.length };
     const { data: run, error: runError } = await auth.supabase!.from("scan_runs").insert({
       user_id: auth.user!.id, asset_id: asset.id, scan_type: "website_headers", status: "completed",
