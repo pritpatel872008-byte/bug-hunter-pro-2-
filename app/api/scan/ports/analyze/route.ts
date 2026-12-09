@@ -34,7 +34,8 @@ export async function POST(req:NextRequest){
   const body=await req.json();
   if(body?.authorized!==true)return NextResponse.json({error:"Confirm authorization to analyze this host."},{status:403});
   if(typeof body.host!=="string"||body.host.length>253||!Array.isArray(body.ports)||body.ports.length>24)return NextResponse.json({error:"Invalid host or port list."},{status:400});
-  const ports=[...new Set(body.ports)].filter((p:any)=>Number.isInteger(p)&&catalog[p]);
+  const ports:number[]=[];
+  for(const raw of body.ports as unknown[]){if(typeof raw==="number"&&Number.isInteger(raw)&&catalog[raw]&&!ports.includes(raw))ports.push(raw);}
   if(!ports.length)return NextResponse.json({error:"No supported open ports were supplied."},{status:400});
   const items=ports.sort((a,b)=>a-b).map(port=>({port,...catalog[port]}));
   return NextResponse.json({host:body.host,items,summary:items.length+" detected open service port(s) reviewed. High-risk exposure labels are prioritization guidance, not proof of a vulnerability.",checkedAt:new Date().toISOString(),method:"Read-only port/service metadata analysis"},{headers:{"Cache-Control":"no-store"}});
