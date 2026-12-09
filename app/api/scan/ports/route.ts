@@ -85,10 +85,33 @@ export async function POST(req: NextRequest) {
       })));
       results.push(...checked);
     }
+    const checkedAt = new Date().toISOString();
+    const { data: asset, error: assetError } = await auth.supabase!.from("assets").upsert(
+      { user_id: auth.user!.id, kind: "domain", target: "https://" + host, label: host },
+      { onConflict: "user_id,kind,target" }
+    ).select("id").single();
+    if (assetError) return NextResponse.json({ error: "Port check completed but the asset could not be saved." }, { status: 500 });
+    const openPorts = results.filter(item => item.state === "open");
+    const summary = { host, resolvedAddress: address, portsChecked: results.length, openPorts };
+    const { data: run, error: runError } = await auth.supabase!.from("scan_runs").insert({
+      user_id: auth.user!.id, asset_id: asset.id, scan_type: "tcp_ports", status: "completed",
+      summary, started_at: checkedAt, completed_at: checkedAt
+    }).select("id").single();
+    if (runError) return NextResponse.json({ error: "Port check completed but scan history could not be saved." }, { status: 500 });
+    if (openPorts.length) {
+      const rows = openPorts.map(item => ({
+        user_id: auth.user!.id, scan_id: run.id, title: "Public TCP port " + item.port + " (" + item.service + ") is reachable",
+        description: "The service accepted a TCP connection from the assessment environment.",
+        severity: [445,1433,1521,3306,3389,5432,5900,6379,9200,27017].includes(item.port) ? "medium" : "info",
+        status: "open", evidence: { host, port: item.port, service: item.service },
+        remediation: "Confirm this service is intended to be public and restrict network access to trusted sources where possible."
+      }));
+      const { error } = await auth.supabase!.from("findings").insert(rows);
+      if (error) return NextResponse.json({ error: "Port scan saved, but findings could not be stored." }, { status: 500 });
+    }
     return NextResponse.json({
-      host, resolvedAddress: address, checkedAt: new Date().toISOString(),
-      method: "TCP connect", portsChecked: results.length,
-      results: results.filter(item => item.state === "open"),
+      scanId: run.id, host, resolvedAddress: address, checkedAt,
+      method: "TCP connect", portsChecked: results.length, results: openPorts,
       note: "Only common TCP ports were checked. Closed and filtered ports are grouped because a timeout cannot distinguish them."
     }, { headers: { "Cache-Control": "no-store" } });
   } catch {
